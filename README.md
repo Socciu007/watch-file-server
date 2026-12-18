@@ -22,12 +22,12 @@ The service watches `WATCH_DIR` (default `C:/Users/Administrator/Downloads`) for
 
 ```
 DOWNLOADS DIR (chokidar, awaitWriteFinish 2s)
-    │ add event
+    │ add / change event
     ▼
 isAllowedFile (extension filter)
     │
     ▼
-queue (serial Promise chain)
+queue (serial Promise chain, per-item timeout)
     │
     ▼
 detectKind → ocrByKind → [processImage | processPdf | processDocx]
@@ -42,21 +42,28 @@ extractBlNo
 uploadToEb (POST multipart/form-data to API_URL)
     │
     ▼
-log action (file, kind, ocr preview, ai result, upload result, duration)
+log action (file, kind, detectedAt, queueWaitMs, duration)
+    │
+    ▼
+processed-file ledger (storage/processed/ledger.json)
+
+DOWNLOADS DIR ── every 60s ──▶ reconcile sweep
+    (readdir → stat → compare with ledger → enqueue anything we missed)
 ```
 
 ## File flow per event
 
-1. **chokidar `add` event** fires when a new file lands in `WATCH_DIR`
+1. **chokidar `add` / `change` event** fires when a file lands in (or is rewritten in) `WATCH_DIR`
 2. **`awaitWriteFinish`** (2s stability threshold) prevents processing half-written files
-3. **`isAllowedFile`** filters by extension (`.png .jpg .jpeg .bmp .tif .tiff .webp .pdf .docx`)
-4. **Serial queue** (one Promise chain) ensures files are processed one at a time
+3. **`isAllowedFile`** filters by extension (`.png .jpg .jpeg .bmp .tif .tiff .webp .pdf .docx`) — skipped files are logged with a reason, never dropped silently
+4. **Serial queue** (one Promise chain) ensures files are processed one at a time; each item is wrapped in a hard timeout so one stuck file cannot block the rest
 5. **`detectKind`** classifies the file as `image | pdf | docx`
 6. **`ocrByKind`** dispatches to the right `OcrProcessor` method
 7. **`aiExtract`** calls `aiExtractFields(ocrText + prompt)` where the prompt asks the AI for `{ blNo: string }`
 8. **`extractBlNo`** safely extracts the blNo string from the AI's JSON response
 9. **`uploadToEb`** POSTs the file + blNo as `multipart/form-data` to `API_URL`
-10. **Action log** captures everything (file, kind, ocr length, ocr preview, AI result, upload status, duration)
+10. **Action log** captures everything (file, kind, ocr length, ai result, upload status, `detectedAt`, `queueWaitMs`, duration)
+11. **Ledger** records the processed version (path + mtime + size) so the reconcile sweep knows what is still outstanding
 
 ## Scripts
 
@@ -94,8 +101,33 @@ Tests use mocks for chokidar, axios, form-data — no real network I/O or file s
 
 - **chokidar `awaitWriteFinish`** with 2s stability threshold prevents reading files that are still being written
 - **Serial queue** means files are processed one at a time. Concurrent processing would require redesigning the queue.
-- **Default OCR/AI implementations throw** — must inject real implementations for production.
+- **Every network step has a timeout** — mail 15s, Firecrawl 60s, OCR 5 min, AI/upload 60s, plus a 15-minute hard limit per file. Without these a single hung request would stall every file behind it.
 - **Upload errors are logged but don't break the queue** — the next file is still processed.
+
+### Missed file events (reconcile sweep)
+
+A chokidar `add` event can be missed — Windows' directory-notification buffer can overflow, the machine can sleep, or the file can land while the process is restarting. Because the watcher only reacted to `add`, a missed file sat in the folder for hours until some unrelated event happened to touch it again.
+
+The watcher now reconciles the folder against a **processed-file ledger** (`storage/processed/ledger.json`, JSON: path → mtime + size):
+
+- every **60s** the watcher lists `WATCH_DIR`, stats each allowed file and enqueues anything the ledger does not know about
+- a file whose content changed (new mtime/size) is processed again
+- on the **first run** there is no ledger, so files older than 6 hours are recorded as already handled (no reprocessing of months of history) and everything newer is left to the sweep
+- the ledger also covers files that arrived while the watcher was down
+
+Tunables (all optional, `StartDownloadsOptions`):
+
+| Option | Default | Purpose |
+|--------|---------|---------|
+| `sweepIntervalMs` | `60000` | Reconcile interval; `0` disables the sweep |
+| `settleMs` | `5000` | A file must be unmodified this long before the sweep picks it up |
+| `itemTimeoutMs` | `900000` | Hard limit for processing one file, end to end |
+| `seedGraceMs` | `21600000` | On the first run, files older than this are assumed already handled |
+| `ledgerPath` | `storage/processed/ledger.json` | Where the ledger is stored |
+
+### Reading the logs
+
+Each processed file logs `detectedAt` (when the watcher noticed it), `queueWaitMs` (how long it waited in the queue) and `durationMs` (how long the work took). A large `queueWaitMs` means the queue was blocked by an earlier file; a large `detectedAt → now` gap means the file was not noticed until the reconcile sweep found it.
 
 ## Windows path note
 
