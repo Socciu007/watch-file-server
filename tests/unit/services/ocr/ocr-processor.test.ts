@@ -124,6 +124,20 @@ describe('TesseractOcrProcessor', () => {
     expect(result).toBe('Hello DOCX');
   });
 
+  it('processImage: rejects when OCR hangs past the timeout', async () => {
+    fakeTesseract.createWorker.mockImplementationOnce(async () => ({
+      recognize: vi.fn(() => new Promise(() => {})), // never settles
+      terminate: vi.fn().mockResolvedValue(undefined),
+    }));
+
+    const { TesseractOcrProcessor } = await import(
+      '../../../../src/services/ocr/ocr-processor.js'
+    );
+    const proc = new TesseractOcrProcessor({ timeoutMs: 30 });
+
+    await expect(proc.processImage('/x/hang.png')).rejects.toThrow(/timed out/i);
+  });
+
   it('uses custom lang option', async () => {
     const { TesseractOcrProcessor } = await import(
       '../../../../src/services/ocr/ocr-processor.js'

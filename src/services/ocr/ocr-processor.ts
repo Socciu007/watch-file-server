@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { createLogger } from '../../lib/logger.js';
+import { withTimeout } from '../../lib/with-timeout.js';
 
 const logger = createLogger('info').child({ component: 'tesseract-processor' });
 
@@ -85,18 +86,35 @@ export interface TesseractOcrProcessorOptions {
   lang?: string;
   /** Override for testing — provide a custom tesseract module (e.g. mock). */
   tesseract?: TesseractModule;
+  /**
+   * Max time for one OCR operation (ms).
+   *
+   * Why: OCR runs inside the watcher's serial queue. A worker that never
+   * returns (hung download of the language pack, a renderer that wedges on
+   * a malformed PDF) would otherwise stall every file behind it forever.
+   */
+  timeoutMs?: number;
 }
+
+/** Default OCR timeout — generous enough for a multi-page scanned B/L at 432 DPI. */
+export const DEFAULT_OCR_TIMEOUT_MS = 5 * 60_000;
 
 export class TesseractOcrProcessor implements OcrProcessor {
   private readonly lang: string;
   private readonly tesseractOverride: TesseractModule | undefined;
+  private readonly timeoutMs: number;
 
   constructor(opts: TesseractOcrProcessorOptions = {}) {
     this.lang = opts.lang ?? 'eng';
     this.tesseractOverride = opts.tesseract;
+    this.timeoutMs = opts.timeoutMs ?? DEFAULT_OCR_TIMEOUT_MS;
   }
 
   async processImage(filePath: string): Promise<string> {
+    return withTimeout(this.ocrImage(filePath), this.timeoutMs, `OCR image ${filePath}`);
+  }
+
+  private async ocrImage(filePath: string): Promise<string> {
     const worker = await createWorker(this.lang, this.tesseractOverride);
     try {
       const { data } = await worker.recognize(filePath);
@@ -107,6 +125,10 @@ export class TesseractOcrProcessor implements OcrProcessor {
   }
 
   async processPdf(filePath: string): Promise<string> {
+    return withTimeout(this.ocrPdf(filePath), this.timeoutMs, `OCR pdf ${filePath}`);
+  }
+
+  private async ocrPdf(filePath: string): Promise<string> {
     // pdf-to-img is pure ESM; load it dynamically.
     const { pdf: pdfToImg } = await loadPdfToImg();
 
@@ -143,6 +165,10 @@ export class TesseractOcrProcessor implements OcrProcessor {
   }
 
   async processDocx(filePath: string): Promise<string> {
+    return withTimeout(this.ocrDocx(filePath), this.timeoutMs, `OCR docx ${filePath}`);
+  }
+
+  private async ocrDocx(filePath: string): Promise<string> {
     const mammoth = await loadMammoth();
     const { value } = await mammoth.extractRawText({ path: filePath });
     return (value ?? '').trim();

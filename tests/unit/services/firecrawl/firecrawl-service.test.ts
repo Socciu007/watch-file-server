@@ -13,11 +13,12 @@ const { fakeParse, fakeReadFile, fakeFirecrawlCtor } = vi.hoisted(() => ({
 
 vi.mock('firecrawl', () => ({
   // Each `new Firecrawl(...)` call returns the shared fake client object.
-  Firecrawl: function FakeFirecrawlCtor() {
+  Firecrawl: function FakeFirecrawlCtor(opts: unknown) {
+    fakeFirecrawlCtor(opts);
     return { parse: fakeParse };
   },
   // default export (some bundlers resolve this)
-  default: { Firecrawl: function FakeFirecrawlCtor() { return { parse: fakeParse }; } },
+  default: { Firecrawl: function FakeFirecrawlCtor(opts: unknown) { fakeFirecrawlCtor(opts); return { parse: fakeParse }; } },
 }));
 
 vi.mock('node:fs/promises', () => ({
@@ -88,6 +89,22 @@ describe('parsePdf (Firecrawl)', () => {
       '../../../../src/services/firecrawl/firecrawl-service.js'
     );
     await expect(parsePdf('/bad.pdf')).rejects.toThrow('Firecrawl API 500');
+  });
+
+  it('bounds the client request timeout so a hung API cannot stall the queue', async () => {
+    fakeReadFile.mockResolvedValueOnce(Buffer.from('x'));
+    fakeParse.mockResolvedValueOnce({ markdown: 'md' });
+
+    const { parsePdf, _deps } = await import(
+      '../../../../src/services/firecrawl/firecrawl-service.js'
+    );
+    // Force a fresh client so the constructor call is observable.
+    _deps.setClient(undefined);
+    await parsePdf('/x.pdf');
+
+    expect(fakeFirecrawlCtor).toHaveBeenCalledWith(
+      expect.objectContaining({ timeoutMs: expect.any(Number) }),
+    );
   });
 
   it('passes through custom formats and onlyMainContent=false when caller asks', async () => {

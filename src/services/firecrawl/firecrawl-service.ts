@@ -17,6 +17,16 @@ const logger = createLogger('info').child({ component: 'firecrawl' });
  */
 const FIRECRAWL_API_KEY = process.env.FIRECRAWL_API_KEY || 'fc-key';
 
+/**
+ * Max time for one Firecrawl request (ms).
+ *
+ * The SDK's own default is 5 minutes and it retries up to 3 times on a 502,
+ * so a single unreachable API could hold the processing queue for ~15
+ * minutes per PDF. Bounding it here keeps a slow Firecrawl from delaying
+ * every other file — the caller falls back to Tesseract OCR instead.
+ */
+export const DEFAULT_FIRECRAWL_TIMEOUT_MS = 60_000;
+
 // ─────────────────────────────────────────────────────────────────────────────
 //  Module-level ref to the SDK — isolated so tests can mock it.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -28,11 +38,12 @@ let _client: FirecrawlClient | undefined;
 
 async function loadClient(
   override?: FirecrawlModule,
+  timeoutMs: number = DEFAULT_FIRECRAWL_TIMEOUT_MS,
 ): Promise<FirecrawlClient> {
-  if (override) return new override.Firecrawl({ apiKey: FIRECRAWL_API_KEY });
+  if (override) return new override.Firecrawl({ apiKey: FIRECRAWL_API_KEY, timeoutMs });
   if (!_client) {
     const mod = await import('firecrawl');
-    _client = new mod.Firecrawl({ apiKey: FIRECRAWL_API_KEY });
+    _client = new mod.Firecrawl({ apiKey: FIRECRAWL_API_KEY, timeoutMs });
   }
   return _client;
 }
@@ -63,6 +74,8 @@ export interface FirecrawlServiceOptions {
   onlyMainContent?: boolean;
   /** Pass-through formats; defaults to `['markdown']`. */
   formats?: ('markdown' | 'html' | 'summary')[];
+  /** Max time for one request (ms). Defaults to {@link DEFAULT_FIRECRAWL_TIMEOUT_MS}. */
+  timeoutMs?: number;
 }
 
 /**
@@ -74,7 +87,7 @@ export async function parsePdf(
   filePath: string,
   opts: FirecrawlServiceOptions = {},
 ): Promise<string> {
-  const client = await loadClient(opts.firecrawl);
+  const client = await loadClient(opts.firecrawl, opts.timeoutMs ?? DEFAULT_FIRECRAWL_TIMEOUT_MS);
 
   // Firecrawl accepts Buffer/Uint8Array for `data`; node:fs/promises.readFile
   // returns a Buffer that satisfies that contract.

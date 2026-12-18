@@ -44,7 +44,16 @@ vi.mock('axios', () => ({
 
 vi.mock('form-data', () => ({
   default: class FormDataMock {
-    append = vi.fn();
+    // The real form-data consumes the stream; the mock closes it right away
+    // so the file handle does not stay open (Windows refuses to delete an
+    // open file, which breaks the temp-dir cleanup).
+    append = vi.fn((_name: string, value: unknown) => {
+      const stream = value as { destroy?: () => void; on?: (e: string, cb: () => void) => void } | undefined;
+      // Swallow stream errors (the mocked path does not exist on disk) so
+      // they do not surface as uncaught exceptions.
+      stream?.on?.('error', () => {});
+      stream?.destroy?.();
+    });
     getHeaders = vi.fn().mockReturnValue({});
   },
 }));

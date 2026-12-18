@@ -29,6 +29,23 @@ describe('HttpMailService', () => {
     expect(mockAxiosInstance.post).toHaveBeenCalledWith(
       'https://mail.example.com/api',
       { subject: 'Hello', text: 'World', to: 'a@b.com' },
+      expect.objectContaining({ timeout: expect.any(Number) }),
+    );
+  });
+
+  it('bounds the request with a timeout so a hung endpoint cannot stall the queue', async () => {
+    mockAxiosInstance.post.mockResolvedValueOnce({ status: 200, data: { ok: true } });
+
+    const { HttpMailService } = await import(
+      '../../../../src/services/mail/send-mail.js'
+    );
+    const mail = new HttpMailService({ apiUrl: 'https://mail.example.com/api' });
+    await mail.send({ subject: 'Hello', text: 'World', to: 'a@b.com' });
+
+    expect(mockAxiosInstance.post).toHaveBeenCalledWith(
+      'https://mail.example.com/api',
+      { subject: 'Hello', text: 'World', to: 'a@b.com' },
+      expect.objectContaining({ timeout: expect.any(Number) }),
     );
   });
 
