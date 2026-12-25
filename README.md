@@ -129,6 +129,25 @@ Tunables (all optional, `StartDownloadsOptions`):
 
 Each processed file logs `detectedAt` (when the watcher noticed it), `queueWaitMs` (how long it waited in the queue) and `durationMs` (how long the work took). A large `queueWaitMs` means the queue was blocked by an earlier file; a large `detectedAt → now` gap means the file was not noticed until the reconcile sweep found it.
 
+### Memory
+
+OCR is the memory-hungry part of the pipeline. Rendering a PDF page at 288 DPI produces a native canvas of ~32 MB, and Tesseract needs a few hundred MB on top of it while it reads the image. Measured on real B/L PDFs:
+
+| | peak RSS per file | RSS after the file | time |
+|---|---|---|---|
+| render scale 6 | ~620 MB | 613 MB (kept) | ~13 s |
+| render scale 4 (current) | ~440 MB | ~77 MB | ~10 s |
+
+Two things keep that in check:
+
+- **the render scale stays at 4** (288 DPI). Scale 6 reads the B/L No identically but costs ~30% more peak memory and ~25% more time — and the peak is what kills the process (see below).
+- **the memory is released after every file** (`src/lib/release-memory.ts`): the native canvas only becomes collectable once pdfjs drops it, so the watcher calls `global.gc()` once the file is done. That needs `--expose-gc`, which is already set in `ecosystem.config.cjs` (`node_args`), in `scripts/start-watch-service.bat` and in `npm start`.
+
+The `Memory released:` log line prints the RSS after each file — it should stay flat. If it climbs, something is retaining memory.
+
+**PM2's `max_memory_restart` must stay above the peak.** It was `512M` while a single OCR peaked at ~620 MB, so PM2 killed the app in the middle of every OCR and the file was retried from scratch on the next start — a restart loop that looked like "the program keeps restarting". It is now `1G`, comfortably above the ~440 MB peak.
+
+
 ## Windows path note
 
 **If running on Windows**, use uppercase drive letter in your shell:

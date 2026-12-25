@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-const { mockWatcher, mockChokidar, mockAxiosPost, mockMail, mockLogger } = vi.hoisted(() => {
+const { mockWatcher, mockChokidar, mockAxiosPost, mockMail, mockLogger, mockReleaseMemory } = vi.hoisted(() => {
   const listeners: Record<string, Array<(p: string) => void>> = {};
 
   const w = {
@@ -39,6 +39,7 @@ const { mockWatcher, mockChokidar, mockAxiosPost, mockMail, mockLogger } = vi.ho
     mockAxiosPost: vi.fn(),
     mockMail: { send: vi.fn().mockResolvedValue(undefined) },
     mockLogger: logger,
+    mockReleaseMemory: vi.fn(),
   };
 });
 
@@ -71,6 +72,10 @@ vi.mock('form-data', () => ({
 
 vi.mock('../../src/lib/logger.js', () => ({
   createLogger: vi.fn(() => mockLogger),
+}));
+
+vi.mock('../../src/lib/release-memory.js', () => ({
+  releaseMemory: mockReleaseMemory,
 }));
 
 const OLD = new Date(Date.now() - 60_000);
@@ -298,6 +303,22 @@ describe('watcher reconciliation (missed add event recovery)', () => {
     expect(second.processPdf).not.toHaveBeenCalledWith(preExisting);
 
     await watcher2?.close();
+  });
+
+  it('releases the memory used by the file once it is done', async () => {
+    const file = path.join(dir, 'BL-memory.pdf');
+    await writeFile(file, 'x');
+    await utimes(file, OLD, OLD);
+
+    const ocr = makeOcr();
+    const watcher = start(ocr);
+
+    await waitFor(() => ocr.processPdf.mock.calls.length > 0);
+    await waitFor(() => mockReleaseMemory.mock.calls.length > 0);
+
+    expect(mockReleaseMemory).toHaveBeenCalled();
+
+    await watcher?.close();
   });
 
   it('logs files that are skipped because of their extension', async () => {

@@ -3,6 +3,7 @@ import { readdir, stat } from 'node:fs/promises';
 import chokidar, { type FSWatcher } from 'chokidar';
 import { createLogger } from '../../lib/logger.js';
 import { withTimeout } from '../../lib/with-timeout.js';
+import { releaseMemory } from '../../lib/release-memory.js';
 import { isAllowedFile } from '../../lib/allowed-extensions.js';
 import { detectKind, ocrByKind } from '../ocr/ocr-by-kind.js';
 import { type OcrProcessor, TesseractOcrProcessor } from '../ocr/ocr-processor.js';
@@ -278,6 +279,15 @@ export function startDownloadsWatcher(
       // Mark the file as handled either way — otherwise the sweep would keep
       // picking it up and retrying a file that cannot succeed.
       if (version) await markProcessed(filePath, version);
+      // Hand the memory the file used back to the OS. OCR holds a native
+      // canvas of tens of MB per page; without this the RSS stays at the
+      // high-water mark and PM2's max_memory_restart kills the process
+      // during the next file.
+      releaseMemory();
+      logger.info(
+        { file: baseName, rssMb: Math.round(process.memoryUsage().rss / 1_048_576) },
+        'Memory released:',
+      );
     }
   };
 

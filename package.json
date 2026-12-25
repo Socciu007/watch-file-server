@@ -8,7 +8,7 @@
     "dev:pdf-only": "WORKER_ROLE=pdf-only npm run dev",
     "dev:image-only": "WORKER_ROLE=image-only npm run dev",
     "build": "tsc",
-    "start": "node dist/index.js",
+    "start": "node --expose-gc dist/index.js",
     "pm2:start": "pm2 start ecosystem.config.cjs",
     "pm2:stop": "pm2 stop watch-file-server",
     "pm2:restart": "pm2 restart watch-file-server",

@@ -138,7 +138,14 @@ export class TesseractOcrProcessor implements OcrProcessor {
     // 'srostcazrous' for the real value 'SITGSHCBZR0048'. 288 DPI is
     // Tesseract's LSTM sweet spot; going higher (5.0 / 360 DPI) doubles
     // render time + memory for no further accuracy gain on these forms.
-    const doc = await pdfToImg(filePath, { scale: 6 });
+    //
+    // Measured on real B/L PDFs: scale 4 and scale 6 read the B/L No
+    // identically (3/3 files), but scale 6 peaks at ~620 MB RSS versus
+    // ~430 MB and is ~25% slower. The peak is what matters — PM2's
+    // max_memory_restart kills the process when the RSS crosses the limit,
+    // which turned every OCR into a restart. Do not raise the scale
+    // without re-measuring the peak RSS.
+    const doc = await pdfToImg(filePath, { scale: 4 });
 
     const worker = await createWorker(this.lang, this.tesseractOverride);
     try {

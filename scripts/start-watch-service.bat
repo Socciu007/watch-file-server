@@ -43,5 +43,8 @@ REM Actual node invocation. Kept in a subroutine so the calling `call` returns
 REM the exit code (via errorlevel) without inheriting `goto` flow control.
 REM ---------------------------------------------------------------------------
 :run_node
-node dist\index.js
+REM --expose-gc lets the app hand the memory a finished file used back to
+REM the OS right after processing it, instead of sitting at the high-water
+REM mark until the GC gets around to it.
+node --expose-gc dist\index.js
 exit /b %errorlevel%

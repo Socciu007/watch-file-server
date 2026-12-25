@@ -80,7 +80,17 @@ module.exports = {
       // Backoff between respawns to avoid tight crash loops.
       restart_delay: 2000,
       // Cap memory so a leak can't accumulate over long uptimes.
-      max_memory_restart: '512M',
+      //
+      // The peak is dominated by OCR: rendering a PDF page at 288 DPI and
+      // running Tesseract over it needs ~430MB of RSS on top of the ~65MB
+      // the process itself uses. The old 512M cap sat right on top of that
+      // peak, so PM2 killed the app in the middle of every OCR and the
+      // restart loop looked like "the program keeps restarting".
+      max_memory_restart: '1G',
+      // `--expose-gc` lets the watcher hand the memory a finished file used
+      // back to the OS (see src/lib/release-memory.ts) instead of keeping
+      // the RSS at the high-water mark forever.
+      node_args: '--expose-gc',
 
       // Single process — see the header notes.
       instances: 1,
